@@ -572,7 +572,7 @@ function renderJobs(){
     <div class="prog"><i style="width:${p?Math.min(100,j.paid/p*100).toFixed(1):0}%"></i></div>
     ${pays.length?`<div class="pays"><h5>الدفعات (${pays.length})</h5>${pays.map((t,n)=>`<button class="pay" data-tx="${esc(t.id)}"><span>${n+1}. ${esc(verb[t.method]||'دفع')} <span class="num">${fmt(t.amount)}</span> ر.س</span><small class="num">${esc(t.date||'')}</small></button>`).join('')}</div>`:''}
     <div class="jact"><select data-st="${esc(j.id)}" aria-label="الحالة">${STATUS.map(s=>`<option${s===j.status?' selected':''}>${s}</option>`).join('')}</select>
-    <button class="btn in" data-pay="${esc(j.id)}">+ دفعة</button><button class="btn ghost" data-ej="${esc(j.id)}">تعديل</button><button class="btn wa" data-inv="${esc(j.id)}" style="flex:2 1 55%">📄 إرسال PDF للعميل</button><button class="btn ghost" data-pv="${esc(j.id)}" style="flex:1 1 30%">معاينة</button></div></article>`}).join(''):`<div class="card">${emptyMsg('ما فيه سيارات هنا. أضف سيارة لما تدخل الورشة.')}</div>`;
+    <button class="btn in" data-pay="${esc(j.id)}">+ دفعة</button><button class="btn ghost" data-ej="${esc(j.id)}">تعديل</button><button class="btn wa" data-wa="${esc(j.id)}" style="flex-basis:100%">إرسال للعميل على واتساب ${j.phone?'<span class="num">'+esc(j.phone)+'</span>':''}</button><button class="btn ghost" data-inv="${esc(j.id)}" style="flex:1 1 40%">📄 ملف PDF</button><button class="btn ghost" data-pv="${esc(j.id)}" style="flex:1 1 40%">معاينة</button></div></article>`}).join(''):`<div class="card">${emptyMsg('ما فيه سيارات هنا. أضف سيارة لما تدخل الورشة.')}</div>`;
 }
 function shares(){const ps=SET.partners&&SET.partners.length?SET.partners:['المالك'];const sh=SET.shares||{};const tot=ps.reduce((a,p)=>a+(+sh[p]||0),0);
   return{ps,tot,pct:p=>tot>0?(+sh[p]||0):100/ps.length}}
@@ -660,7 +660,7 @@ $('#mForm').addEventListener('submit',async e=>{
   if(type==='job'){o.parts=+o.parts||0;o.labor=+o.labor||0;o.price=o.parts+o.labor;delete o.total}else{o.amount=+o.amount||0;if(o.amount<=0){$('#f_amount').focus();toast('اكتب المبلغ');return}}
   if(isNew)o.ts=Date.now();
   closeForm();
-  try{await put(type==='job'?'jobs':'tx',o);if(type==='job'&&o.price>0)toast(isNew?'تمت إضافة السيارة':'تم التعديل',null,{label:'PDF للعميل',fn:()=>invoicePdf(o.id,true)});else toast(isNew?'تم الحفظ':'تم التعديل')}catch(err){toast('ما انحفظ، حاول مرة ثانية')}
+  try{await put(type==='job'?'jobs':'tx',o);if(type==='job'&&o.price>0)toast(isNew?'تمت إضافة السيارة':'تم التعديل',null,{label:'إرسال للعميل',fn:()=>sendWa(o.id)});else toast(isNew?'تم الحفظ':'تم التعديل')}catch(err){toast('ما انحفظ، حاول مرة ثانية')}
 });
 $('#mCancel').onclick=closeForm;
 $('#pvClose').onclick=()=>{$('#pv').hidden=true;$('#pvBody').innerHTML='';PJ=null};
@@ -676,7 +676,8 @@ $('#tUndo').onclick=async()=>{if(tAct){const a=tAct;tAct=null;$('#toast').hidden
 
 /* ---------- events ---------- */
 document.addEventListener('click',e=>{
-  const b=e.target.closest('[data-add],[data-tx],[data-pay],[data-ej],[data-padd],[data-inv],[data-pv]');if(!b)return;
+  const b=e.target.closest('[data-add],[data-tx],[data-pay],[data-ej],[data-padd],[data-inv],[data-pv],[data-wa]');if(!b)return;
+  if(b.dataset.wa){sendWa(b.dataset.wa,b);return}
   if(b.dataset.inv){invoicePdf(b.dataset.inv,true);return}
   if(b.dataset.pv){invoicePdf(b.dataset.pv,false);return}
   if(b.dataset.padd)openForm(b.dataset.padd,null,{party:b.dataset.p});
@@ -767,7 +768,7 @@ function openPdf(build,filename,auto){
   pages.forEach(pg=>{const wrap=document.createElement('div');wrap.className='pvp';wrap.style.width=w+'px';wrap.style.height=(1123*sc)+'px';pg.style.transform='scale('+sc+')';wrap.appendChild(pg);body.appendChild(wrap)});holder.remove();
   const btn=$('#pvSend');btn.disabled=true;btn.textContent='جاري تجهيز الملف…';
   const job=PJ={filename,pdf:null,blob:null};
-  renderPdf(build).then(pdf=>{if(PJ!==job)return;job.pdf=pdf;job.blob=pdf.output('blob');window.__lastPdf=job.blob;btn.disabled=false;btn.textContent='إرسال PDF — واتساب';if(auto)sharePdf()})
+  renderPdf(build).then(pdf=>{if(PJ!==job)return;job.pdf=pdf;job.blob=pdf.output('blob');window.__lastPdf=job.blob;btn.disabled=false;btn.textContent=PUB?'تنزيل PDF':'إرسال PDF — واتساب';if(auto)sharePdf()})
     .catch(()=>{btn.textContent='ما قدرت أجهز الملف';toast('ما قدرت أجهز الملف، تأكد من الإنترنت')});
 }
 async function sharePdf(){
@@ -775,25 +776,27 @@ async function sharePdf(){
   if(navigator.canShare&&navigator.canShare({files:[f]})){try{await navigator.share({files:[f]})}catch(e){}}
   else{PJ.pdf.save(PJ.filename)}
 }
-function invoicePdf(id,auto){
-  const j=JOBS.find(x=>x.id===id);if(!j){toast('السيارة غير موجودة');return}
+function invData(j){
   const c=jobCost(j),pays=sortTx(TX.filter(t=>t.kind==='in'&&t.jobId===j.id)).reverse(),paid=sum(pays),rem=c.total-paid;
-  const ph=SET.phone||'0599228894',kind=paid>0?'فاتورة':'عرض سعر',no=String(j.id).slice(-6).toUpperCase(),shop=SET.name||'ورشة الرسم';
-  const name=kind+' '+(j.customer||'')+' '+(j.car||'')+'.pdf';
-  openPdf(host=>{
+  return{shop:SET.name||'ورشة الرسم',ph:SET.phone||'0599228894',addr:SET.addr||'',kind:paid>0?'فاتورة':'عرض سعر',no:String(j.id).slice(-6).toUpperCase(),date:today(),
+    J:{customer:j.customer||'',phone:j.phone||'',car:j.car||'',plate:j.plate||'',dateIn:j.dateIn||'',work:j.work||'',note:j.note||''},
+    c:{parts:c.parts,labor:c.labor,total:c.total},pays:pays.map(t=>({date:t.date||'',method:t.method||'',amount:+t.amount||0})),paid,rem};
+}
+function invBuild(d){return host=>{
+  const{shop,ph,kind,no,J,c,pays,paid,rem}=d,SETA=d.addr;
     const N=v=>`<span class="nm">${fmt(v)}</span>`,D=v=>`<span class="nm">${esc(v||'—')}</span>`;
     const row=(l,v)=>`<dt>${l}</dt><dd>${v}</dd>`;
     const shown=pays.slice(-8);
     const pg=document.createElement('div');pg.className='iv';
     pg.innerHTML=`
     <header class="ivh"><div><div class="ivlogo">ر</div><h1>${esc(shop)}</h1><p>سمكرة ودهان سيارات</p><p>للتواصل: ${D(ph)}</p></div>
-      <div class="ivr"><div class="ivtag">${kind}</div><table class="ivm"><tr><td>رقم</td><td>${D(no)}</td></tr><tr><td>التاريخ</td><td>${D(today())}</td></tr></table></div></header>
+      <div class="ivr"><div class="ivtag">${kind}</div><table class="ivm"><tr><td>رقم</td><td>${D(no)}</td></tr><tr><td>التاريخ</td><td>${D(d.date)}</td></tr></table></div></header>
     <main class="ivb">
       <section class="ivc">
-        <div class="ivbox"><h4>بيانات العميل</h4><dl>${row('الاسم',esc(j.customer||'—'))}${row('الجوال',D(j.phone))}</dl></div>
-        <div class="ivbox"><h4>بيانات السيارة</h4><dl>${row('السيارة',esc(j.car||'—'))}${row('اللوحة',esc(j.plate||'—'))}${row('تاريخ الدخول',D(j.dateIn))}</dl></div>
+        <div class="ivbox"><h4>بيانات العميل</h4><dl>${row('الاسم',esc(J.customer||'—'))}${row('الجوال',D(J.phone))}</dl></div>
+        <div class="ivbox"><h4>بيانات السيارة</h4><dl>${row('السيارة',esc(J.car||'—'))}${row('اللوحة',esc(J.plate||'—'))}${row('تاريخ الدخول',D(J.dateIn))}</dl></div>
       </section>
-      ${j.work?`<section class="ivw"><h4>الأعمال المطلوبة</h4><p>${esc(j.work)}</p></section>`:''}
+      ${J.work?`<section class="ivw"><h4>الأعمال المطلوبة</h4><p>${esc(J.work)}</p></section>`:''}
       <table class="ivt"><thead><tr><th style="width:44px">#</th><th>البيان</th><th class="e">المبلغ (ر.س)</th></tr></thead><tbody>
         <tr><td>1</td><td>قيمة القطع</td><td class="e">${N(c.parts)}</td></tr>
         <tr><td>2</td><td>شغل اليد (الأجور)</td><td class="e">${N(c.labor)}</td></tr></tbody></table>
@@ -801,12 +804,32 @@ function invoicePdf(id,auto){
         <div class="ivp">${shown.length?`<h4>الدفعات المستلمة</h4><table class="ivpt">${shown.map(t=>`<tr><td>${D(t.date)}</td><td>${esc(t.method||'')}</td><td class="e">${N(t.amount)}</td></tr>`).join('')}</table>${pays.length>shown.length?`<p class="ivn">وأقدم ${pays.length-shown.length} دفعات</p>`:''}`:''}</div>
         <div class="ivtot"><div><span>المجموع</span>${N(c.total)}</div><div><span>المدفوع</span>${N(paid)}</div><div class="due2"><span>${rem>0.009?'المتبقي':'مسدد بالكامل'}</span><b>${rem>0.009?N(rem)+' <small>ر.س</small>':'✓'}</b></div></div>
       </section>
-      ${j.note?`<section class="ivw"><h4>ملاحظات</h4><p>${esc(j.note)}</p></section>`:''}
+      ${J.note?`<section class="ivw"><h4>ملاحظات</h4><p>${esc(J.note)}</p></section>`:''}
       <section class="ivsig"><div>توقيع الورشة</div><div>توقيع العميل</div></section>
     </main>
-    <footer class="ivf"><span>شكراً لتعاملكم معنا</span><span>${[SET.addr?esc(SET.addr):'',`للتواصل ${D(ph)}`].filter(Boolean).join('  ·  ')}</span></footer>`;
+    <footer class="ivf"><span>شكراً لتعاملكم معنا</span><span>${[SETA?esc(SETA):'',`للتواصل ${D(ph)}`].filter(Boolean).join('  ·  ')}</span></footer>`;
     host.appendChild(pg);return[pg];
-  },name,auto);
+}}
+const invName=d=>d.kind+' '+(d.J.customer||'')+' '+(d.J.car||'')+'.pdf';
+function invoicePdf(id,auto){
+  const j=JOBS.find(x=>x.id===id);if(!j){toast('السيارة غير موجودة');return}
+  const d=invData(j);openPdf(invBuild(d),invName(d),auto);
+}
+const rid=()=>{const a=new Uint8Array(15);crypto.getRandomValues(a);return Array.from(a,x=>'abcdefghijkmnpqrstuvwxyz23456789'[x%32]).join('')};
+async function sendWa(id,btn){
+  const j=JOBS.find(x=>x.id===id);if(!j)return;const num=waNum(j.phone);
+  if(!num){toast('أضف رقم جوال العميل أول — من تعديل السيارة');return}
+  const lab=btn?btn.textContent:'';if(btn){btn.disabled=true;btn.textContent='جاري التجهيز…'}
+  try{
+    const sid=j.shareId||rid(),d=invData(j);
+    const w=col('shared').doc(sid).set({...d,ts:Date.now()});
+    await Promise.race([w,new Promise((_,rj)=>setTimeout(()=>rj(new Error('timeout')),10000))]);
+    if(!j.shareId)col('jobs').doc(j.id).set({...j,shareId:sid}).catch(()=>{});
+    const link=location.origin+location.pathname+'?f='+sid;
+    const msg=`السلام عليكم ${d.J.customer}\n${d.kind} سيارتك من ${d.shop}:\n${link}`;
+    location.href='https://wa.me/'+num+'?text='+encodeURIComponent(msg);
+  }catch(e){toast(e&&e.code==='permission-denied'?'لازم تحدّث قواعد Firestore — راجع رسالة Claude':'ما قدرت أجهز الرابط، تأكد من الإنترنت')}
+  finally{if(btn){btn.disabled=false;btn.textContent=lab}}
 }
 function waNum(p){let d=String(p||'').replace(/[^\d]/g,'');if(d.startsWith('00'))d=d.slice(2);if(d.startsWith('05')&&d.length===10)d='966'+d.slice(1);else if(d.startsWith('5')&&d.length===9)d='966'+d;return d.length>=11?d:''}
 $('#pdfRep').onclick=()=>{const m=$('#rM').value||thisMonth();openPdf(host=>buildReport(m,host),'تقرير '+(SET.name||'ورشة الرسم')+' '+m+'.pdf',false)};
@@ -824,9 +847,17 @@ function route(){const h=location.hash.slice(1);const k=VIEWS[h]?h:'home';
 }
 window.addEventListener('hashchange',()=>{route();window.scrollTo(0,0)});
 route();render();
+const PUB=new URLSearchParams(location.search).get('f');
 if(!window.firebase||!CONFIG){$('#login').hidden=false;$('#lErr').textContent='الموقع لم يُربط بقاعدة البيانات بعد.'}
 else{
   firebase.initializeApp(CONFIG);const auth=firebase.auth();fdb=firebase.firestore();
+  if(PUB){
+    document.title='فاتورة';$('#pvClose').hidden=true;
+    fdb.collection('shared').doc(PUB).get().then(sn=>{
+      if(!sn.exists){$('#pv').hidden=false;$('#pvBody').innerHTML='<p class="empty">الرابط غير صالح أو انتهى</p>';$('#pvSend').hidden=true;return}
+      const d=sn.data();document.title=d.kind+' — '+d.shop;openPdf(invBuild(d),invName(d),false);
+    }).catch(()=>{$('#pv').hidden=false;$('#pvBody').innerHTML='<p class="empty">تعذّر فتح الفاتورة</p>';$('#pvSend').hidden=true});
+  }else{
   try{fdb.enablePersistence({synchronizeTabs:true}).catch(()=>{})}catch(e){}
   auth.onAuthStateChanged(u=>{if(u){$('#login').hidden=true;$('#who').textContent=u.email;startDb()}else{stopDb();render();$('#login').hidden=false}});
   const AE={'auth/invalid-credential':'الإيميل أو كلمة المرور غلط','auth/wrong-password':'كلمة المرور غلط','auth/user-not-found':'الإيميل غير مسجل','auth/invalid-email':'الإيميل غير صحيح','auth/too-many-requests':'محاولات كثيرة، انتظر شوي','auth/network-request-failed':'ما فيه اتصال بالإنترنت'};
@@ -835,6 +866,7 @@ else{
   $('#lReset').onclick=async()=>{const em=$('#lEmail').value.trim();if(!em){$('#lErr').textContent='اكتب إيميلك أول';return}
     try{await auth.sendPasswordResetEmail(em);$('#lErr').textContent='أرسلنا رابط تغيير كلمة المرور لإيميلك'}catch(err){$('#lErr').textContent=AE[err.code]||'ما قدرت أرسل الرابط'}};
   $('#logout').onclick=()=>auth.signOut();
+  }
 }
 }
 </script>
