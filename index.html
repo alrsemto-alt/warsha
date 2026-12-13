@@ -304,6 +304,8 @@ i.in{background:var(--in)}i.out{background:var(--out)}i.dr{background:var(--dr)}
   <div class="vh"><h2>الإعدادات</h2></div>
   <form class="card set" id="setForm" style="max-width:560px">
     <label class="fld"><span>اسم الورشة</span><input name="name" id="sName"></label>
+    <label class="fld"><span>جوال الورشة (يظهر في PDF العميل)</span><input name="phone" id="sPhone" type="tel" inputmode="tel"></label>
+    <label class="fld"><span>عنوان الورشة</span><input name="addr" id="sAddr" placeholder="مثال: بريدة — الصناعية"></label>
     <label class="fld"><span>الرصيد الافتتاحي للصندوق (ر.س)</span><input name="opening" id="sOpen" type="number" step="0.01" inputmode="decimal"></label>
     <label class="fld"><span>أسماء الشركاء / المالك (كل اسم في سطر)</span><textarea name="partners" id="sPart" rows="3"></textarea></label>
     <div><button class="btn" type="submit">حفظ الإعدادات</button></div>
@@ -365,6 +367,9 @@ i.in{background:var(--in)}i.out{background:var(--out)}i.dr{background:var(--dr)}
 .pp th.n{text-align:left}.pp td.n{text-align:left;font-family:Overpass,Tajawal,sans-serif;direction:ltr}
 .pp tr.t td{font-weight:800;background:#f6f8f4;border-top:2px solid #13242e}
 .pn{color:#7a8a90;margin:0}
+.ci b{font-size:15px}
+.due{display:flex;justify-content:space-between;align-items:center;background:#13242e;color:#fff;border-radius:12px;padding:14px 18px;margin:6px 0 16px}.due>span{font-size:16px}.due b{font-size:26px;font-weight:800}
+.sig{display:grid;grid-template-columns:1fr 1fr;gap:40px;margin-top:40px}.sig div{border-top:1px solid #13242e;padding-top:6px;text-align:center;color:#617178}
 </style>
 <style>
 #login{position:fixed;inset:0;z-index:50;background:linear-gradient(180deg,var(--head),var(--bg));display:grid;place-items:center;padding:16px}
@@ -492,7 +497,7 @@ function renderJobs(){
     <div class="prog"><i style="width:${p?Math.min(100,j.paid/p*100).toFixed(1):0}%"></i></div>
     ${pays.length?`<div class="pays"><h5>الدفعات (${pays.length})</h5>${pays.map((t,n)=>`<button class="pay" data-tx="${esc(t.id)}"><span>${n+1}. ${esc(verb[t.method]||'دفع')} <span class="num">${fmt(t.amount)}</span> ر.س</span><small class="num">${esc(t.date||'')}</small></button>`).join('')}</div>`:''}
     <div class="jact"><select data-st="${esc(j.id)}" aria-label="الحالة">${STATUS.map(s=>`<option${s===j.status?' selected':''}>${s}</option>`).join('')}</select>
-    <button class="btn in" data-pay="${esc(j.id)}">+ دفعة</button><button class="btn ghost" data-ej="${esc(j.id)}">تعديل</button></div></article>`}).join(''):`<div class="card">${emptyMsg('ما فيه سيارات هنا. أضف سيارة لما تدخل الورشة.')}</div>`;
+    <button class="btn in" data-pay="${esc(j.id)}">+ دفعة</button><button class="btn ghost" data-ej="${esc(j.id)}">تعديل</button><button class="btn ghost" data-inv="${esc(j.id)}" style="flex-basis:100%">📄 PDF للعميل</button></div></article>`}).join(''):`<div class="card">${emptyMsg('ما فيه سيارات هنا. أضف سيارة لما تدخل الورشة.')}</div>`;
 }
 function shares(){const ps=SET.partners&&SET.partners.length?SET.partners:['المالك'];const sh=SET.shares||{};const tot=ps.reduce((a,p)=>a+(+sh[p]||0),0);
   return{ps,tot,pct:p=>tot>0?(+sh[p]||0):100/ps.length}}
@@ -528,7 +533,7 @@ function renderReports(){
 }
 function renderSettings(){
   if($('#v-settings').contains(document.activeElement))return;
-  $('#sName').value=SET.name||'';$('#sOpen').value=SET.opening||0;$('#sPart').value=(SET.partners||[]).join('\n');
+  $('#sName').value=SET.name||'';$('#sPhone').value=SET.phone||'';$('#sAddr').value=SET.addr||'';$('#sOpen').value=SET.opening||0;$('#sPart').value=(SET.partners||[]).join('\n');
 }
 
 /* ---------- forms ---------- */
@@ -580,7 +585,7 @@ $('#mForm').addEventListener('submit',async e=>{
   if(type==='job'){o.parts=+o.parts||0;o.labor=+o.labor||0;o.price=o.parts+o.labor;delete o.total}else{o.amount=+o.amount||0;if(o.amount<=0){$('#f_amount').focus();toast('اكتب المبلغ');return}}
   if(isNew)o.ts=Date.now();
   closeForm();
-  try{await put(type==='job'?'jobs':'tx',o);toast(isNew?'تم الحفظ':'تم التعديل')}catch(err){toast('ما انحفظ، حاول مرة ثانية')}
+  try{await put(type==='job'?'jobs':'tx',o);if(type==='job'&&o.price>0)toast(isNew?'تمت إضافة السيارة':'تم التعديل',null,{label:'PDF للعميل',fn:()=>invoicePdf(o.id)});else toast(isNew?'تم الحفظ':'تم التعديل')}catch(err){toast('ما انحفظ، حاول مرة ثانية')}
 });
 $('#mCancel').onclick=closeForm;
 $('#modal').addEventListener('click',e=>{if(e.target.id==='modal')closeForm()});
@@ -589,12 +594,13 @@ $('#mDel').onclick=async()=>{
   if(!cur)return;const col=cur.type==='job'?'jobs':'tx',o=cur.o;closeForm();
   try{await del(col,o.id);toast('تم الحذف',{col,o})}catch(e){toast('ما انحذف، حاول مرة ثانية')}
 };
-let tT;function toast(msg,u){undo=u||null;$('#tMsg').textContent=msg;$('#tUndo').hidden=!u;$('#toast').hidden=false;clearTimeout(tT);tT=setTimeout(()=>{$('#toast').hidden=true;undo=null},u?7000:2200)}
-$('#tUndo').onclick=async()=>{if(!undo)return;const{col,o}=undo;undo=null;$('#toast').hidden=true;await put(col,o)};
+let tT,tAct=null;function toast(msg,u,act){undo=u||null;tAct=act||null;$('#tMsg').textContent=msg;$('#tUndo').textContent=act?act.label:'تراجع';$('#tUndo').hidden=!(u||act);$('#toast').hidden=false;clearTimeout(tT);tT=setTimeout(()=>{$('#toast').hidden=true;undo=null},(u||act)?8000:2200)}
+$('#tUndo').onclick=async()=>{if(tAct){const a=tAct;tAct=null;$('#toast').hidden=true;a.fn();return}if(!undo)return;const{col,o}=undo;undo=null;$('#toast').hidden=true;await put(col,o)};
 
 /* ---------- events ---------- */
 document.addEventListener('click',e=>{
-  const b=e.target.closest('[data-add],[data-tx],[data-pay],[data-ej],[data-padd]');if(!b)return;
+  const b=e.target.closest('[data-add],[data-tx],[data-pay],[data-ej],[data-padd],[data-inv]');if(!b)return;
+  if(b.dataset.inv){invoicePdf(b.dataset.inv,b);return}
   if(b.dataset.padd)openForm(b.dataset.padd,null,{party:b.dataset.p});
   else if(b.dataset.add)openForm(b.dataset.add);
   else if(b.dataset.tx){const t=TX.find(x=>x.id===b.dataset.tx);if(t)openForm(t.kind,t)}
@@ -618,7 +624,7 @@ $('#jobChips').addEventListener('click',e=>{const b=e.target.closest('button');i
 $('#rM').value=thisMonth();$('#rM').addEventListener('change',renderReports);
 $('#setForm').addEventListener('submit',async e=>{e.preventDefault();
   const partners=$('#sPart').value.split('\n').map(s=>s.trim()).filter(Boolean);
-  try{await saveSet({name:$('#sName').value.trim()||'ورشة الرسم',opening:+$('#sOpen').value||0,partners:partners.length?partners:['المالك']});document.activeElement.blur();toast('تم حفظ الإعدادات')}catch(err){toast('ما انحفظ، حاول مرة ثانية')}
+  try{await saveSet({phone:$('#sPhone').value.trim(),addr:$('#sAddr').value.trim(),name:$('#sName').value.trim()||'ورشة الرسم',opening:+$('#sOpen').value||0,partners:partners.length?partners:['المالك']});document.activeElement.blur();toast('تم حفظ الإعدادات')}catch(err){toast('ما انحفظ، حاول مرة ثانية')}
 });
 async function copy(text,ok){try{await navigator.clipboard.writeText(text);toast(ok)}catch(e){toast('ما قدرت أنسخ — جرّب من متصفح ثاني')}}
 const loadLib=(src,ok)=>ok()?Promise.resolve():new Promise((res,rej)=>{const sc=document.createElement('script');sc.src=src;sc.onload=res;sc.onerror=rej;document.head.appendChild(sc)});
@@ -651,6 +657,48 @@ function buildReport(m,host){
   table('تفاصيل حركات الشهر',[['التاريخ'],['النوع'],['البيان'],['الطريقة'],['المبلغ (ر.س)','n']],sortTx(mt).reverse().map(t=>[`<span dir="ltr">${esc(t.date||'')}</span>`,KN[t.kind]||'',esc([t.kind==='in'?[t.customer,t.car].filter(Boolean).join(' — '):t.party,t.cat,t.note].filter(Boolean).join(' · ')),esc(t.method||''),(INF(t)?'+':'−')+fmt(t.amount)]));
   pages.forEach((pg,k)=>{const f=pg.querySelectorAll('.pf span');f[0].textContent=(SET.name||'ورشة الرسم')+' — '+mLabel(m);f[1].textContent='صفحة '+(k+1)+' من '+pages.length});
   return pages;
+}
+function mkPager(host){
+  let body;const pages=[];
+  const newPage=()=>{const pg=document.createElement('div');pg.className='pp';pg.innerHTML='<div class="pb"></div><div class="pf"><span></span><span></span></div>';host.appendChild(pg);pages.push(pg);body=pg.firstChild};
+  const fits=()=>body.scrollHeight<=body.clientHeight+1;
+  const add=html=>{const w=document.createElement('div');w.innerHTML=html;const el=w.firstElementChild;body.appendChild(el);if(!fits()&&body.children.length>1){el.remove();newPage();body.appendChild(el)}return el};
+  const table=(title,head,rows,totals)=>{let tb;const start=c=>{const el=add(`<div class="ps"><h3>${title}${c?' (تابع)':''}</h3><table><thead><tr>${head.map(h=>`<th class="${h[1]||''}">${h[0]}</th>`).join('')}</tr></thead><tbody></tbody></table></div>`);tb=el.querySelector('tbody')};
+    start(false);[...rows.map(r=>[r,'']),...(totals||[]).map(r=>[r,'t'])].forEach(([r,cl])=>{const tr=document.createElement('tr');tr.className=cl;tr.innerHTML=r.map((c,j)=>`<td class="${head[j][1]||''}">${c}</td>`).join('');tb.appendChild(tr);if(!fits()){tr.remove();newPage();start(true);tb.appendChild(tr)}})};
+  newPage();return{add,table,pages};
+}
+async function makePdf(build,filename,btn){
+  const lab=btn?btn.textContent:'';if(btn){btn.disabled=true;btn.textContent='جاري التجهيز…'}else toast('جاري تجهيز الملف…');
+  let host;
+  try{
+    await loadLib('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js',()=>window.html2canvas);
+    await loadLib('https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js',()=>window.jspdf);
+    try{await document.fonts.ready}catch(e){}
+    host=document.createElement('div');host.id='pdfHost';document.body.appendChild(host);
+    const pages=build(host),pdf=new jspdf.jsPDF({unit:'mm',format:'a4'});
+    for(let k=0;k<pages.length;k++){const cv=await html2canvas(pages[k],{scale:2,backgroundColor:'#ffffff'});if(k)pdf.addPage();pdf.addImage(cv.toDataURL('image/jpeg',0.9),'JPEG',0,0,210,297)}
+    window.__lastPdf=pdf.output('blob');pdf.save(filename);toast('تم تجهيز الملف');
+  }catch(err){toast('ما قدرت أجهز الملف، حاول مرة ثانية')}
+  finally{if(host)host.remove();if(btn){btn.disabled=false;btn.textContent=lab}}
+}
+function invoicePdf(id,btn){
+  const j=JOBS.find(x=>x.id===id);if(!j){toast('السيارة غير موجودة');return}
+  const c=jobCost(j),pays=sortTx(TX.filter(t=>t.kind==='in'&&t.jobId===j.id)).reverse(),paid=sum(pays),rem=c.total-paid;
+  const kind=paid>0?'فاتورة':'عرض سعر',no=String(j.id).slice(-6).toUpperCase(),shop=SET.name||'ورشة الرسم';
+  makePdf(host=>{
+    const P=mkPager(host),N=v=>`<span>${fmt(v)}</span>`;
+    P.add(`<div class="ph"><div><h1>${esc(shop)}</h1><p>سمكرة ودهان سيارات${SET.addr?' — '+esc(SET.addr):''}</p>${SET.phone?`<p>جوال: <span dir="ltr">${esc(SET.phone)}</span></p>`:''}</div><div style="text-align:left"><h1 style="font-size:24px">${kind}</h1><p>رقم: <span dir="ltr">${no}</span></p><p>التاريخ: <span dir="ltr">${today()}</span></p></div></div>`);
+    P.add(`<div class="pk ci">${[['العميل',j.customer],['الجوال',j.phone],['السيارة',j.car],['اللوحة',j.plate],['تاريخ الدخول',j.dateIn],['الحالة',j.status]].map(([l,v])=>`<div><span>${l}</span><b>${esc(v||'—')}</b></div>`).join('')}</div>`);
+    if(j.work)P.add(`<div class="ps"><h3>الأعمال المطلوبة</h3><p style="margin:0;white-space:pre-wrap;font-size:14px">${esc(j.work)}</p></div>`);
+    P.table('التكلفة',[['البند'],['المبلغ (ر.س)','n']],[['قيمة القطع',N(c.parts)],['شغل اليد (الأجور)',N(c.labor)]],[['المجموع',N(c.total)]]);
+    if(pays.length)P.table('الدفعات',[['#'],['التاريخ'],['طريقة الدفع'],['المبلغ (ر.س)','n']],pays.map((t,k)=>[k+1,`<span dir="ltr">${esc(t.date||'')}</span>`,esc(t.method||''),N(t.amount)]),[['','','إجمالي المدفوع',N(paid)]]);
+    P.add(`<div class="due"><span>${rem>0.009?'المبلغ المتبقي':'مسدد بالكامل'}</span><b>${rem>0.009?N(rem)+' ر.س':'✓'}</b></div>`);
+    if(j.note)P.add(`<div class="ps"><h3>ملاحظات</h3><p style="margin:0;font-size:14px">${esc(j.note)}</p></div>`);
+    P.add(`<div class="sig"><div>توقيع الورشة</div><div>توقيع العميل</div></div>`);
+    P.add(`<p class="pn" style="text-align:center;margin-top:18px">شكراً لتعاملكم مع ${esc(shop)}</p>`);
+    P.pages.forEach((pg,k)=>{const f=pg.querySelectorAll('.pf span');f[0].textContent=shop+' — '+kind+' '+no;f[1].textContent=P.pages.length>1?'صفحة '+(k+1)+' من '+P.pages.length:''});
+    return P.pages;
+  },kind+' '+(j.customer||'')+' '+(j.car||'')+'.pdf',btn);
 }
 $('#pdfRep').onclick=async()=>{
   const btn=$('#pdfRep'),lab=btn.textContent;btn.disabled=true;btn.textContent='جاري تجهيز الملف…';
