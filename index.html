@@ -429,17 +429,20 @@ const paidFor=id=>sum(TX.filter(t=>t.kind==='in'&&t.jobId===id));
 /* ---------- storage (Firebase) ---------- */
 let fdb=null,unsubs=[];
 const col=c=>fdb.collection(c);
-async function put(c,o){await col(c).doc(o.id).set(o)}
+async function put(c,o){try{await col(c).doc(o.id).set(o)}catch(e){toast(e&&e.code==='permission-denied'?'ما عندك صلاحية الحفظ — تأكد من قواعد Firestore':'ما انحفظ، تأكد من الإنترنت');startDb();throw e}}
 async function del(c,id){await col(c).doc(id).delete()}
 async function saveSet(o){SET={...SET,...o};render();await col('meta').doc('settings').set(SET)}
 function setSync(t,warn){const s=$('#sync');s.textContent=t;s.className=warn?'warn':''}
+let retryT=null;
 function startDb(){
-  stopDb();let got=0;const ok=()=>{if(++got>=2)setSync('✓ البيانات محفوظة وتظهر من أي جهاز')};
-  unsubs.push(col('tx').onSnapshot(s=>{TX=s.docs.map(x=>x.data());render();ok()},()=>setSync('تعذّر قراءة البيانات — تأكد من قواعد Firestore',true)));
-  unsubs.push(col('jobs').onSnapshot(s=>{JOBS=s.docs.map(x=>x.data());render();ok()},()=>{}));
-  unsubs.push(col('meta').doc('settings').onSnapshot(s=>{if(s.exists)SET={...SET,...s.data()};render()},()=>{}));
+  stopDb(true);let got=0;const ok=()=>{if(++got>=2)setSync('✓ البيانات محفوظة وتظهر من أي جهاز')};
+  const fail=err=>{setSync('انقطع الاتصال بقاعدة البيانات — جاري إعادة المحاولة…',true);clearTimeout(retryT);retryT=setTimeout(()=>{if(firebase.auth().currentUser)startDb()},5000)};
+  unsubs.push(col('tx').onSnapshot(s=>{TX=s.docs.map(x=>x.data());render();ok()},fail));
+  unsubs.push(col('jobs').onSnapshot(s=>{JOBS=s.docs.map(x=>x.data());render();ok()},fail));
+  unsubs.push(col('meta').doc('settings').onSnapshot(s=>{if(s.exists)SET={...SET,...s.data()};render()},fail));
 }
-function stopDb(){unsubs.forEach(u=>u());unsubs=[];TX=[];JOBS=[]}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&fdb&&firebase.auth().currentUser&&/انقطع|تعذّر/.test($('#sync').textContent))startDb()});
+function stopDb(keep){unsubs.forEach(u=>u());unsubs=[];if(!keep){TX=[];JOBS=[]}}
 
 /* ---------- render ---------- */
 function txRow(t){
